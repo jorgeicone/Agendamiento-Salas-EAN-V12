@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Legacy AI - V12 Fixed Full Day</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/tesseract.js@v2.1.0/dist/tesseract.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: #020617; color: white; height: 100vh; display: flex; flex-direction: column; margin: 0; overflow: hidden; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        
+        /* Contenedor principal con scroll real */
+        .calendar-viewport { flex: 1; overflow-y: auto; overflow-x: auto; background: #020617; }
+        .calendar-grid { 
+            display: grid; 
+            grid-template-columns: 80px repeat(5, minmax(200px, 1fr)); 
+            min-height: 1800px; /* Fuerza a que el calendario sea largo */
+            width: 100%;
+        }
+
+        .cell { border-right: 1px solid rgba(255, 255, 255, 0.05); border-bottom: 1px solid rgba(255, 255, 255, 0.05); height: 120px; position: relative; padding: 6px; }
+        .hour-label { 
+            position: sticky; left: 0; background: #0f172a; z-index: 40; 
+            font-size: 11px; color: #94a3b8; font-weight: 800; 
+            display: flex; align-items: flex-start; justify-content: center; 
+            padding-top: 10px; border-right: 2px solid #334155; 
+        }
+        
+        /* Tarjetas de Reserva Mejoradas */
+        .card { 
+            position: absolute; left: 8px; right: 8px; border-radius: 12px; padding: 12px; 
+            font-size: 11px; border-left: 6px solid; z-index: 10;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6); transition: 0.3s;
+            background: #1e293b; 
+        }
+        .card:hover { transform: scale(1.02); z-index: 50; filter: brightness(1.2); }
+        
+        .room-L721 { border-color: #10b981; } 
+        .room-L505 { border-color: #f59e0b; } 
+        .room-L706 { border-color: #0ea5e9; } 
+        .room-L717 { border-color: #8b5cf6; } 
+        .room-L707 { border-color: #ec4899; } 
+
+        .delete-btn { position: absolute; top: 6px; right: 6px; background: #ef4444; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; cursor: pointer; color: white; font-weight: bold; }
+        
+        /* Header fijo */
+        header { z-index: 100; position: relative; }
+    </style>
+</head>
+<body class="p-4 gap-4">
+
+    <header class="flex flex-col md:flex-row justify-between items-center glass p-5 rounded-3xl gap-4">
+        <div class="flex items-center gap-4">
+            <div class="w-12 h-12 bg-gradient-to-tr from-emerald-400 to-blue-600 rounded-2xl flex items-center justify-center shadow-xl">
+                <span class="text-2xl font-black italic">L</span>
+            </div>
+            <h1 class="text-2xl font-black italic tracking-tighter text-emerald-400 underline decoration-white/20">LEGACY AI V12</h1>
+        </div>
+        
+        <div class="flex gap-2">
+            <button onclick="shareLink()" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-3 rounded-xl font-bold text-xs transition shadow-lg shadow-blue-500/20">🔗 LINK CORTO</button>
+            <button onclick="clearAll()" class="px-4 py-3 rounded-xl text-xs font-bold border border-red-500/30 text-red-400">BORRAR TODO</button>
+            <label class="bg-emerald-500 hover:bg-emerald-400 text-black px-8 py-3 rounded-xl font-black text-xs cursor-pointer shadow-xl">
+                🚀 SUBIR FOTO
+                <input type="file" id="uploader" class="hidden" accept="image/*" onchange="processAI(this)">
+            </label>
+        </div>
+    </header>
+
+    <div class="flex gap-4 flex-1 overflow-hidden">
+        <aside class="w-72 glass p-5 rounded-3xl hidden md:flex flex-col overflow-hidden">
+            <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-4">IA Vision Status</h3>
+            <div id="ai-log" class="text-[10px] text-slate-400 font-mono space-y-2 italic overflow-y-auto">
+                > Motor V12 listo. Esperando datos...
+            </div>
+        </aside>
+
+        <main class="calendar-viewport glass rounded-3xl border border-white/5 flex flex-col">
+            <div class="calendar-grid bg-slate-900/80 border-b border-white/10 sticky top-0 z-50 min-h-[50px]">
+                <div class="p-4"></div>
+                <div class="p-4 text-center text-[10px] font-black text-slate-400">LUNES 13</div>
+                <div class="p-4 text-center text-[10px] font-black text-emerald-400 bg-emerald-500/5">MARTES 14</div>
+                <div class="p-4 text-center text-[10px] font-black text-slate-400">MIÉRCOLES 15</div>
+                <div class="p-4 text-center text-[10px] font-black text-slate-400">JUEVES 16</div>
+                <div class="p-4 text-center text-[10px] font-black text-slate-400">VIERNES 17</div>
+            </div>
+            
+            <div class="calendar-grid" id="grid">
+                </div>
+        </main>
+    </div>
+
+    <script>
+        let bookings = [];
+        
+        // Recuperar datos
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('d')) {
+            try {
+                const raw = JSON.parse(atob(params.get('d')));
+                bookings = raw.map(b => ({ id: Math.random(), room: b.r, day: b.d, start: b.s, dur: b.t }));
+            } catch(e) { console.error("URL Corrupta"); }
+        } else {
+            bookings = JSON.parse(localStorage.getItem('legacy_v12')) || [];
+        }
+
+        function render() {
+            const grid = document.getElementById('grid');
+            grid.innerHTML = '';
+            
+            // Horario extendido de 8 AM a 10 PM (22:00)
+            for (let h = 8; h <= 22; h++) {
+                let label = h > 12 ? `${h-12} PM` : `${h} AM`;
+                if (h === 12) label = "12 PM";
+                
+                grid.innerHTML += `<div class="hour-label">${label}</div>`;
+                
+                for (let d = 1; d <= 5; d++) {
+                    const matches = bookings.filter(b => b.day === d && b.start === h);
+                    let cards = '';
+                    matches.forEach(b => {
+                        cards += `
+                            <div class="card room-${b.room}" style="height: ${b.dur * 115}px; top: 5px;">
+                                <div class="delete-btn" onclick="remove(${b.id})">×</div>
+                                <p class="font-black text-white text-xs">${b.room}</p>
+                                <p class="text-[9px] font-bold opacity-70">JORGE HUGO</p>
+                                <p class="text-[9px] mt-2 font-mono bg-black/40 w-fit px-2 rounded">${b.start}:00 - ${b.start+b.dur}:00</p>
+                            </div>
+                        `;
+                    });
+                    grid.innerHTML += `<div class="cell">${cards}</div>`;
+                }
+            }
+            localStorage.setItem('legacy_v12', JSON.stringify(bookings));
+        }
+
+        async function processAI(input) {
+            const file = input.files[0];
+            const log = document.getElementById('ai-log');
+            if (!file) return;
+
+            log.innerHTML = `<div class="text-blue-400 animate-pulse">> ESCANEANDO CAPTURA...</div>` + log.innerHTML;
+            
+            const result = await Tesseract.recognize(file, 'spa');
+            const txt = result.data.text.toLowerCase();
+
+            // Lógica de detección ultra-agresiva
+            let room = "L706";
+            const salaMatch = txt.match(/l\d{3}/);
+            if (salaMatch) room = salaMatch[0].toUpperCase();
+
+            let day = 2;
+            if (txt.includes("13 de abril")) day = 1;
+            else if (txt.includes("15 de abril") || txt.includes("miércoles")) day = 3;
+            else if (txt.includes("16 de abril") || txt.includes("jueves")) day = 4;
+            else if (txt.includes("17 de abril") || txt.includes("viernes")) day = 5;
+
+            let start = 16; // 4 PM default
+            const hourMatch = txt.match(/(\d{1,2}):00/);
+            if (hourMatch) {
+                let h = parseInt(hourMatch[1]);
+                if (txt.includes("p. m.") && h < 12) h += 12;
+                start = h;
+            }
+
+            let dur = txt.includes("3 horas") ? 3 : 2;
+
+            bookings.push({ id: Math.random(), room, day, start, dur });
+            log.innerHTML = `<div class="text-emerald-400 font-bold">> DETECTADO: ${room} | HORA: ${start}:00</div>` + log.innerHTML;
+            render();
+            input.value = '';
+        }
+
+        function shareLink() {
+            const compact = bookings.map(b => ({ r: b.room, d: b.day, s: b.start, t: b.dur }));
+            const encoded = btoa(JSON.stringify(compact));
+            const url = window.location.origin + window.location.pathname + '?d=' + encoded;
+            navigator.clipboard.writeText(url);
+            alert("Link copiado. Ahora puedes verlo en cualquier PC o celular.");
+        }
+
+        function remove(id) { bookings = bookings.filter(b => b.id !== id); render(); }
+        function clearAll() { if(confirm("¿Limpiar todo?")) { bookings = []; render(); } }
+
+        render();
+    </script>
+</body>
+</html>
